@@ -2,23 +2,19 @@ services:
   - type: web
     name: potclip-server
     runtime: docker
-    plan: standard
+    plan: free
     region: singapore
     branch: main
     dockerfilePath: server/Dockerfile
     dockerContext: server
     healthCheckPath: /health
     autoDeployTrigger: checksPass
-    disk:
-      name: potclip-data
-      mountPath: /data
-      sizeGB: 5
     envVars:
       - key: POTCLIP_API_KEY
         generateValue: true
       - key: POTCLIP_MODEL
         value: tiny
       - key: POTCLIP_OUTPUT_DIR
-        value: /data
+        value: /tmp/potclip-data
       - key: POTCLIP_MAX_VIDEO_HOURS
         value: "3"
