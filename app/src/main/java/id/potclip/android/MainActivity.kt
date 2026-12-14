@@ -241,7 +241,7 @@ class MainActivity : Activity() {
             extractor.seekTo(startUs, MediaExtractor.SEEK_TO_NEXT_SYNC)
 
             var firstTimestampUs = -1L
-            var buffer = ByteBuffer.allocate(4 * 1024 * 1024)
+            val buffer = ByteBuffer.allocate(16 * 1024 * 1024)
             val info = android.media.MediaCodec.BufferInfo()
 
             while (true) {
@@ -249,13 +249,6 @@ class MainActivity : Activity() {
                 if (sourceTrack < 0) break
                 val sampleTime = extractor.sampleTime
                 if (sampleTime < 0L || sampleTime >= endUs) break
-                val sampleSize = extractor.sampleSize
-                if (sampleSize > 32L * 1024L * 1024L) {
-                    throw IllegalStateException("Ukuran frame terlalu besar untuk diproses.")
-                }
-                if (sampleSize > buffer.capacity()) {
-                    buffer = ByteBuffer.allocate(sampleSize.toInt())
-                }
                 buffer.clear()
                 val size = extractor.readSampleData(buffer, 0)
                 if (size < 0) break
