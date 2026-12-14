@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.provider.OpenableColumns
+import android.widget.VideoView
+import android.widget.MediaController
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -33,6 +35,9 @@ class MainActivity : Activity() {
     private lateinit var apiKeyInput: EditText
     private lateinit var linkButton: Button
     private val pickVideoRequest = 4101
+    private val saveClipRequest = 4102
+    private var pendingDownloadFile: File? = null
+    private lateinit var gallery: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -119,6 +124,16 @@ class MainActivity : Activity() {
         }
         page.addView(progress)
 
+        page.addView(Space(this), LinearLayout.LayoutParams(1, 22))
+        page.addView(text("HASIL KLIP", 20f))
+        page.addView(text("Putar video langsung di sini, lalu simpan ke HP.", 13f, 0xFF9DAAC4.toInt()))
+        page.addView(Button(this).apply {
+            text = "SEGARKAN DAFTAR KLIP"
+            setOnClickListener { refreshGallery() }
+        })
+        gallery = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        page.addView(gallery)
+
         page.addView(Space(this), LinearLayout.LayoutParams(1, 18))
         page.addView(text("Cara kerja saat ini", 17f))
         page.addView(text(
@@ -139,6 +154,79 @@ class MainActivity : Activity() {
             12f, 0xFF8190AE.toInt()
         ))
         setContentView(ScrollView(this).apply { addView(page) })
+        refreshGallery()
+    }
+
+
+    private fun refreshGallery() {
+        if (!::gallery.isInitialized) return
+        gallery.removeAllViews()
+        val outputDir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "POTCLIP")
+        val clips = outputDir.listFiles()
+            ?.filter { it.isFile && it.extension.equals("mp4", ignoreCase = true) }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+        if (clips.isEmpty()) {
+            gallery.addView(TextView(this).apply {
+                text = "Belum ada klip. Buat klip dari video HP atau tautan untuk melihat hasilnya di sini."
+                textSize = 14f
+                setTextColor(0xFF9DAAC4.toInt())
+                setPadding(0, 14, 0, 18)
+            })
+            return
+        }
+        gallery.addView(TextView(this).apply {
+            text = "Jumlah klip: ${clips.size}"
+            textSize = 14f
+            setTextColor(0xFFB9C4DA.toInt())
+            setPadding(0, 10, 0, 8)
+        })
+        clips.forEachIndexed { index, file ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(12, 12, 12, 16)
+                setBackgroundColor(0xFF1A2033.toInt())
+            }
+            card.addView(TextView(this).apply {
+                text = "${index + 1}. ${file.name}  •  ${file.length() / 1_048_576} MB"
+                textSize = 13f
+                setTextColor(0xFFF4F6FF.toInt())
+            })
+            val player = VideoView(this)
+            player.setVideoPath(file.absolutePath)
+            val controller = MediaController(this)
+            controller.setAnchorView(player)
+            player.setMediaController(controller)
+            card.addView(player, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.density * 190).toInt()
+            ))
+            card.addView(Button(this).apply {
+                text = "SIMPAN KLIP KE HP"
+                setOnClickListener { saveClipToPhone(file) }
+            })
+            val cardParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            cardParams.bottomMargin = (resources.displayMetrics.density * 12).toInt()
+            gallery.addView(card, cardParams)
+        }
+    }
+
+    private fun saveClipToPhone(file: File) {
+        if (!file.exists()) {
+            status.text = "File klip tidak ditemukan."
+            refreshGallery()
+            return
+        }
+        pendingDownloadFile = file
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "video/mp4"
+            putExtra(Intent.EXTRA_TITLE, file.name)
+        }
+        startActivityForResult(intent, saveClipRequest)
     }
 
     private fun openVideoPicker() {
@@ -153,6 +241,24 @@ class MainActivity : Activity() {
     @Deprecated("Using activity result callback for broad Android compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == saveClipRequest) {
+            val targetUri = data?.data
+            val sourceFile = pendingDownloadFile
+            pendingDownloadFile = null
+            if (resultCode == RESULT_OK && targetUri != null && sourceFile != null) {
+                thread(name = "potclip-save-worker") {
+                    try {
+                        contentResolver.openOutputStream(targetUri, "w")?.use { output ->
+                            sourceFile.inputStream().use { input -> input.copyTo(output) }
+                        } ?: throw IllegalStateException("Lokasi penyimpanan tidak bisa dibuka.")
+                        runOnUiThread { status.text = "Berhasil disimpan ke HP: ${sourceFile.name}" }
+                    } catch (error: Exception) {
+                        runOnUiThread { status.text = "Gagal menyimpan: ${error.message}" }
+                    }
+                }
+            }
+            return
+        }
         if (requestCode != pickVideoRequest || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         sourceUri = uri
@@ -217,6 +323,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     status.text = "Selesai: $made dari $total klip dibuat.\nLokasi: Android/data/id.potclip.android/files/Movies/POTCLIP"
                     progress.progress = 100
+                    refreshGallery()
                     chooseButton.isEnabled = true
                     makeButton.isEnabled = true
                     durationPicker.isEnabled = true
@@ -318,6 +425,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     status.text = "Selesai: $saved klip AI tersimpan di folder POTCLIP."
                     progress.progress = 100
+                    refreshGallery()
                     linkButton.isEnabled = true
                     chooseButton.isEnabled = true
                     makeButton.isEnabled = sourceUri != null
