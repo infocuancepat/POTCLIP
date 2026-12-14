@@ -1,0 +1,28 @@
+services:
+  potclip:
+    build: .
+    container_name: potclip-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      POTCLIP_OUTPUT_DIR: /data
+      POTCLIP_WORKERS: 1
+      POTCLIP_MODEL: tiny
+    volumes:
+      - potclip-data:/data
+    expose:
+      - "8080"
+    mem_limit: 3g
+    cpus: 2.0
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: potclip-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://potclip:8080
+    depends_on:
+      - potclip
+
+volumes:
+  potclip-data:
