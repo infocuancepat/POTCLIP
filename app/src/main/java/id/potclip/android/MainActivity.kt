@@ -14,6 +14,9 @@ import android.view.View
 import android.widget.*
 import java.io.File
 import java.nio.ByteBuffer
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
 import kotlin.concurrent.thread
 import kotlin.math.ceil
 
@@ -25,6 +28,10 @@ class MainActivity : Activity() {
     private lateinit var durationPicker: Spinner
     private lateinit var chooseButton: Button
     private lateinit var makeButton: Button
+    private lateinit var linkInput: EditText
+    private lateinit var serverInput: EditText
+    private lateinit var apiKeyInput: EditText
+    private lateinit var linkButton: Button
     private val pickVideoRequest = 4101
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +80,38 @@ class MainActivity : Activity() {
         }
         page.addView(makeButton)
 
+        page.addView(Space(this), LinearLayout.LayoutParams(1, 20))
+        page.addView(text("Potong dari tautan website", 17f))
+        page.addView(text("Masukkan tautan video publik yang didukung server.", 13f, 0xFF9DAAC4.toInt()))
+        linkInput = EditText(this).apply {
+            hint = "Tempel tautan video di sini"
+            setSingleLine(true)
+            setTextColor(0xFFF4F6FF.toInt())
+            setHintTextColor(0xFF8190AE.toInt())
+        }
+        page.addView(linkInput)
+        serverInput = EditText(this).apply {
+            hint = "Alamat server HTTPS, contoh https://server-kamu"
+            setSingleLine(true)
+            setTextColor(0xFFF4F6FF.toInt())
+            setHintTextColor(0xFF8190AE.toInt())
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        page.addView(serverInput)
+        apiKeyInput = EditText(this).apply {
+            hint = "API key server"
+            setSingleLine(true)
+            setTextColor(0xFFF4F6FF.toInt())
+            setHintTextColor(0xFF8190AE.toInt())
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        page.addView(apiKeyInput)
+        linkButton = Button(this).apply {
+            text = "ANALISIS LINK & BUAT KLIP AI"
+            setOnClickListener { createLinkClips() }
+        }
+        page.addView(linkButton)
+
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
@@ -95,6 +134,10 @@ class MainActivity : Activity() {
             12f, 0xFF8190AE.toInt()
         ))
 
+        page.addView(text(
+            "AI tautan: Whisper untuk transkrip + pemeringkatan momen awal. Server harus sudah dipasang dan alamat/API key diisi. Situs privat/DRM tidak didukung.",
+            12f, 0xFF8190AE.toInt()
+        ))
         setContentView(ScrollView(this).apply { addView(page) })
     }
 
@@ -183,6 +226,109 @@ class MainActivity : Activity() {
                     status.text = "Gagal: ${error.message ?: "format video tidak didukung"}"
                     chooseButton.isEnabled = true
                     makeButton.isEnabled = true
+                    durationPicker.isEnabled = true
+                }
+            }
+        }
+    }
+
+    private fun createLinkClips() {
+        val videoUrl = linkInput.text.toString().trim()
+        val server = serverInput.text.toString().trim().trimEnd('/')
+        val apiKey = apiKeyInput.text.toString().trim()
+        if (!videoUrl.startsWith("https://") && !videoUrl.startsWith("http://")) {
+            status.text = "Masukkan tautan video HTTP/HTTPS."
+            return
+        }
+        if (!server.startsWith("https://")) {
+            status.text = "Alamat server wajib HTTPS."
+            return
+        }
+        if (apiKey.isBlank()) {
+            status.text = "Masukkan API key server."
+            return
+        }
+        val clipSeconds = listOf(30, 45, 60, 90)[durationPicker.selectedItemPosition]
+        linkButton.isEnabled = false
+        chooseButton.isEnabled = false
+        makeButton.isEnabled = false
+        durationPicker.isEnabled = false
+        progress.visibility = View.VISIBLE
+        progress.progress = 0
+        status.text = "Mengirim tautan ke server POTCLIP…"
+
+        thread(name = "potclip-link-worker") {
+            try {
+                fun request(path: String, method: String = "GET", body: String? = null): String {
+                    val conn = URL(server + path).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 20000
+                    conn.readTimeout = 30000
+                    conn.requestMethod = method
+                    conn.setRequestProperty("Authorization", "Bearer $apiKey")
+                    if (body != null) {
+                        conn.doOutput = true
+                        conn.setRequestProperty("Content-Type", "application/json")
+                        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                    }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val response = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                    conn.disconnect()
+                    if (code !in 200..299) throw IllegalStateException("Server HTTP $code: $response")
+                    return response
+                }
+
+                val payload = JSONObject()
+                    .put("url", videoUrl)
+                    .put("clip_seconds", clipSeconds)
+                    .put("max_clips", 5)
+                    .put("language", "id")
+                val created = JSONObject(request("/api/jobs", "POST", payload.toString()))
+                val jobId = created.getString("job_id")
+                var job = JSONObject()
+                var attempts = 0
+                while (attempts++ < 720) {
+                    Thread.sleep(5000)
+                    job = JSONObject(request("/api/jobs/$jobId"))
+                    val state = job.optString("status")
+                    runOnUiThread { status.text = "Server POTCLIP: $state • " + job.optString("message") }
+                    if (state == "completed") break
+                    if (state == "failed") throw IllegalStateException(job.optString("message", "Analisis gagal"))
+                }
+                if (job.optString("status") != "completed") throw IllegalStateException("Waktu tunggu habis. Periksa status server.")
+                val outputDir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "POTCLIP").apply { mkdirs() }
+                val clips = job.getJSONArray("clips")
+                var saved = 0
+                for (i in 0 until clips.length()) {
+                    val clip = clips.getJSONObject(i)
+                    for (field in listOf("name", "subtitle")) {
+                        val filename = clip.getString(field)
+                        val conn = URL(server + "/api/jobs/$jobId/files/$filename").openConnection() as HttpURLConnection
+                        conn.connectTimeout = 20000
+                        conn.readTimeout = 120000
+                        conn.setRequestProperty("Authorization", "Bearer $apiKey")
+                        if (conn.responseCode !in 200..299) throw IllegalStateException("Gagal mengunduh $filename (HTTP " + conn.responseCode + ")")
+                        val target = File(outputDir, "link_${jobId}_$filename")
+                        conn.inputStream.use { input -> target.outputStream().use { input.copyTo(it) } }
+                        conn.disconnect()
+                    }
+                    saved++
+                    runOnUiThread { progress.progress = (saved * 100 / clips.length().coerceAtLeast(1)) }
+                }
+                runOnUiThread {
+                    status.text = "Selesai: $saved klip AI tersimpan di folder POTCLIP."
+                    progress.progress = 100
+                    linkButton.isEnabled = true
+                    chooseButton.isEnabled = true
+                    makeButton.isEnabled = sourceUri != null
+                    durationPicker.isEnabled = true
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    status.text = "Gagal proses tautan: ${error.message ?: "kesalahan server"}"
+                    linkButton.isEnabled = true
+                    chooseButton.isEnabled = true
+                    makeButton.isEnabled = sourceUri != null
                     durationPicker.isEnabled = true
                 }
             }
