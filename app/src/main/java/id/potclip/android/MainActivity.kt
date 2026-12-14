@@ -213,23 +213,37 @@ class MainActivity : Activity() {
         var wroteSamples = false
         try {
             extractor.setDataSource(source.absolutePath)
+            // Add only tracks that this device's MP4 muxer accepts. Some source
+            // files contain audio/video codecs or track metadata that MediaMuxer rejects.
             val trackMap = mutableMapOf<Int, Int>()
             var rotation = 0
-            for (track in 0 until extractor.trackCount) {
-                val format = extractor.getTrackFormat(track)
+            var hasVideoTrack = false
+            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+            for (sourceTrack in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(sourceTrack)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
-                if (mime.startsWith("video/") || mime.startsWith("audio/")) {
-                    trackMap[track] = trackMap.size
-                    if (mime.startsWith("video/") && format.containsKey(MediaFormat.KEY_ROTATION)) {
-                        rotation = format.getInteger(MediaFormat.KEY_ROTATION)
+                val isVideo = mime.startsWith("video/")
+                val isAudio = mime.startsWith("audio/")
+                if (!isVideo && !isAudio) continue
+
+                try {
+                    val targetTrack = muxer.addTrack(format)
+                    trackMap[sourceTrack] = targetTrack
+                    if (isVideo) {
+                        hasVideoTrack = true
+                        if (format.containsKey(MediaFormat.KEY_ROTATION)) {
+                            rotation = format.getInteger(MediaFormat.KEY_ROTATION)
+                        }
                     }
+                } catch (_: Exception) {
+                    // Skip an incompatible track (usually optional audio); keep trying
+                    // so a usable video track can still be exported.
                 }
             }
-            if (trackMap.isEmpty()) return false
 
-            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            for ((sourceTrack, _) in trackMap) {
-                muxer.addTrack(extractor.getTrackFormat(sourceTrack))
+            if (!hasVideoTrack || trackMap.isEmpty()) {
+                throw IllegalStateException("Codec video sumber tidak didukung perangkat ini.")
             }
             if (rotation == 90 || rotation == 180 || rotation == 270) {
                 muxer.setOrientationHint(rotation)
