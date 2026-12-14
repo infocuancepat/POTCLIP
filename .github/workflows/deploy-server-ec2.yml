@@ -1,0 +1,54 @@
+name: POTCLIP Server Deploy (EC2)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate backend syntax
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m py_compile server/main.py
+
+      - name: Copy server to EC2
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.POTCLIP_EC2_HOST }}
+          username: ${{ secrets.POTCLIP_EC2_USER }}
+          key: ${{ secrets.POTCLIP_EC2_SSH_KEY }}
+          port: ${{ secrets.POTCLIP_EC2_PORT || 22 }}
+          source: "server"
+          target: "~/potclip-deploy"
+          overwrite: true
+
+      - name: Configure and start POTCLIP
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          POTCLIP_API_KEY: ${{ secrets.POTCLIP_API_KEY }}
+        with:
+          host: ${{ secrets.POTCLIP_EC2_HOST }}
+          username: ${{ secrets.POTCLIP_EC2_USER }}
+          key: ${{ secrets.POTCLIP_EC2_SSH_KEY }}
+          port: ${{ secrets.POTCLIP_EC2_PORT || 22 }}
+          envs: POTCLIP_API_KEY
+          script: |
+            set -eu
+            command -v docker >/dev/null 2>&1 || { echo "Docker belum terpasang pada EC2"; exit 1; }
+            test -n "$POTCLIP_API_KEY" || { echo "Secret POTCLIP_API_KEY belum diisi"; exit 1; }
+            cd ~/potclip-deploy/server
+            umask 077
+            printf 'POTCLIP_API_KEY=%s\nPOTCLIP_MODEL=tiny\nPOTCLIP_OUTPUT_DIR=/data\nPOTCLIP_WORKERS=1\nPOTCLIP_MAX_VIDEO_HOURS=3\n' "$POTCLIP_API_KEY" > .env
+            docker compose up -d --build
+            sleep 8
+            docker compose ps
+            docker compose logs --tail=40 potclip
+            docker compose logs --tail=20 tunnel
