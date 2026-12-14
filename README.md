@@ -4,7 +4,7 @@ POTCLIP is an Android-first video clipping project based on the recoverable Klip
 
 ## Current build scope (0.1.0)
 
-- Select a video stored on the Android device.
+- Select and split a video stored on the Android device locally.\n- Submit supported public video URLs to the POTCLIP server for AI-assisted clip selection.
 - Choose a target clip length: 30, 45, 60, or 90 seconds.
 - Split the source video into sequential MP4 clips locally on the phone.
 - Keep the source video on-device; this build does not upload it.
