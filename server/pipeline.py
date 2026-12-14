@@ -33,10 +33,11 @@ def download(url, out_dir, max_hours=3):
         "max_filesize": 4 * 1024 * 1024 * 1024,
     }
     with YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-    duration = float(info.get("duration") or 0)
-    if duration <= 0 or duration > max_hours * 3600:
-        raise RuntimeError(f"Durasi video tidak valid atau melebihi batas {max_hours:g} jam.")
+        info = ydl.extract_info(url, download=False)
+        duration = float(info.get("duration") or 0)
+        if duration <= 0 or duration > max_hours * 3600:
+            raise RuntimeError(f"Durasi video tidak valid atau melebihi batas {max_hours:g} jam.")
+        ydl.download([url])
     files = [p for p in out_dir.glob("source.*") if p.is_file() and not p.name.endswith(".part")]
     if not files:
         raise RuntimeError("Video dikenali, tetapi file hasil unduhan tidak ditemukan.")
