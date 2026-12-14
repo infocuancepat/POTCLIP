@@ -1,39 +1,34 @@
 # POTCLIP
 
-POTCLIP is an Android-first video clipping project based on the recoverable KlipAja source archive.
+Android-first video clipper with local file splitting and an optional URL + AI server.
 
-## Current build scope (0.1.0)
+## Android app
 
-- Select and split a video stored on the Android device locally.\n- Submit supported public video URLs to the POTCLIP server for AI-assisted clip selection.
-- Choose a target clip length: 30, 45, 60, or 90 seconds.
-- Split the source video into sequential MP4 clips locally on the phone.
-- Keep the source video on-device; this build does not upload it.
-- Save output under the app-specific Movies/POTCLIP folder.
+- Pick a video from the phone and split locally.
+- Clip durations: 30, 45, 60, or 90 seconds.
+- Local outputs are stored in the app-specific Movies/POTCLIP folder.
+- The URL section submits a supported public video URL to the POTCLIP server and downloads the resulting clips and SRT subtitle files.
 
-## Important limitations
+## URL + AI server
 
-This is a working-scope MVP, not the full AI clipping pipeline yet.
+The backend is in `server/`. It uses:
+- yt-dlp to retrieve supported public video URLs (not every website);
+- Faster-Whisper CPU, `tiny` model by default, for transcription;
+- a transparent transcript-based heuristic to rank candidate moments;
+- FFmpeg to export MP4 clips and SRT subtitles.
 
-The recovered KlipAja Python backend contains a separate pipeline for yt-dlp downloading, Faster-Whisper transcription, heuristic highlight scoring, optional OpenCV face crop, and FFmpeg subtitle rendering. That pipeline runs on a Python server and is not embedded in this Android app.
+Read [server/README.md](server/README.md). Deploy the server with HTTPS and a strong `POTCLIP_API_KEY`. Enter the HTTPS server address and matching API key in the Android app's URL section.
 
-The Android MVP in this repository does **not yet** provide:
-- AI highlight detection;
-- automatic subtitles;
-- 9:16 reframing or face tracking;
-- online URL ingestion;
-- Gemini/OpenAI integration.
+This is an initial AI-assisted pipeline, not a guarantee of perfect highlights. Private, DRM-protected, login-restricted, geo-blocked, or unsupported sources may fail. Gemini/OpenAI integration is not enabled and no paid API is required.
 
-The current native Android build performs sequential, keyframe-based splitting. Actual clip boundaries can shift slightly because MP4 stream-copy cutting is constrained by keyframes. Some codecs or unusual source files may not be supported by Android's media muxer.
+## Important status
+
+The backend code and Android URL client are committed, but the server has **not** been deployed to a public HTTPS address. Therefore URL processing is not yet ready for end-to-end use. The app also still requires a successful GitHub Actions build and device testing before the APK can be called ready.
 
 ## Build
 
-GitHub Actions builds a debug APK on every push to main and on manual workflow dispatch.
-
-1. Open the repository's Actions tab.
-2. Select POTCLIP Android Build.
-3. Open the latest successful run and download POTCLIP-debug-apk, or open Releases and download the APK asset.
-4. Install the debug APK on Android. The debug build is for testing, not Play Store publication.
+GitHub Actions builds a debug APK on pushes to main and manual workflow dispatch. Download the `POTCLIP-debug-apk` artifact from the latest successful run. The debug APK is for testing, not Play Store publication.
 
 ## Device target
 
-The app uses Android API 26 as its minimum SDK and is configured for API 35. It is intended to be tested on the Samsung Galaxy A33 5G, but device compatibility is not claimed until installation and video tests have been completed on that device.
+Minimum Android API 26, compile/target API 35. Samsung Galaxy A33 5G compatibility must be confirmed by actual installation and video tests.
